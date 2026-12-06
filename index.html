@@ -229,6 +229,25 @@
   .guide li{margin:4px 0}
   .guide code{background:var(--soft);padding:1px 6px;border-radius:6px;font-size:12.5px;color:var(--ink)}
 
+  .rstats{display:flex;gap:8px;margin-top:14px}
+  .rstats:empty{display:none}
+  .rstats div{flex:1;background:var(--soft);border-radius:12px;padding:10px;text-align:center}
+  .rstats b{display:block;font-size:20px;font-weight:800}
+  .rstats small{font-size:11px;color:var(--ink2);font-weight:700}
+  #rList{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  .ritem{border:1.5px solid var(--line);border-radius:14px;padding:10px 12px}
+  .ritem .t{display:flex;align-items:flex-start;gap:8px}
+  .ritem .t b{flex:1;min-width:0;font-size:14.5px}
+  .ritem .sub2{font-size:12px;color:var(--ink2);font-weight:600;margin-top:2px}
+  .ritem details{margin-top:6px;font-size:12px;color:var(--ink2)}
+  .ritem summary{cursor:pointer;font-weight:700;color:var(--blue)}
+  .ritem ol{margin:6px 0 0;padding-left:18px;line-height:1.5}
+  .vcount{min-width:30px;height:30px;border-radius:10px;display:grid;place-items:center;font-weight:800;font-size:14px;background:#dcfce7;color:#166534}
+  .vcount.mid{background:#fef3c7;color:#92400e}
+  .vcount.hi{background:#fee2e2;color:#991b1b}
+  .badge.stop{background:#fee2e2;color:#991b1b}
+  .badge.run{background:#fef3c7;color:#92400e}
+
   @media (max-width:380px){ .brand-name{font-size:24px} #bar .chip.time{display:none} }
 </style>
 </head>
@@ -332,8 +351,9 @@
         <div><h1>Panel Admin</h1><p class="sub">Kelola jadwal ujian semua kelas</p></div>
       </div>
       <div class="tabs">
-        <button class="tab active" type="button">Jadwal Ujian</button>
-        <button class="tab" type="button" id="tabCepat">Ujian Cepat (Link/QR)</button>
+        <button class="tab active" type="button" id="tabJadwal">Jadwal</button>
+        <button class="tab" type="button" id="tabRekap">Rekap Pelanggaran</button>
+        <button class="tab" type="button" id="tabCepat">Ujian Cepat</button>
       </div>
       <div class="demo" id="aStatus"></div>
       <div id="aSetup" hidden>
@@ -355,6 +375,29 @@
         </button>
         <label class="check"><input type="checkbox" id="aPast"> Tampilkan jadwal yang sudah lewat</label>
         <div id="aList"></div>
+      </div>
+      <div id="rBox" hidden>
+        <div class="row">
+          <div class="field"><label for="rDari">Dari tanggal</label><input id="rDari" type="date"></div>
+          <div class="field"><label for="rSampai">Sampai tanggal</label><input id="rSampai" type="date"></div>
+        </div>
+        <div class="field">
+          <label for="rKelas">Kelas</label>
+          <div class="select">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 12 5l9 5-9 5z"/><path d="M7 12v5c3 2 7 2 10 0v-5"/></svg>
+            <select id="rKelas"><option value="">Semua kelas</option></select>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="rHanya"> Hanya siswa yang melanggar</label>
+        <button class="btn btn-primary" id="rMuat" type="button">Tampilkan Rekap</button>
+        <div class="rstats" id="rStats"></div>
+        <div id="rList"></div>
+        <div class="row" id="rExport" hidden>
+          <button class="btn btn-ghost" id="rExpRekap" type="button">⬇ Export Rekap</button>
+          <button class="btn btn-ghost" id="rExpDetail" type="button">⬇ Export Detail</button>
+        </div>
+        <a class="link-btn" id="rSheet" target="_blank" rel="noopener" hidden style="display:block;text-align:center;margin-top:12px;color:var(--blue)">Buka data lengkap di Google Sheet ↗</a>
       </div>
     </div>
     <div class="foot">
@@ -646,9 +689,14 @@
  * 4. Tempel URL itu di PENGATURAN.API_URL pada index.html (sekali saja).
  *
  * Sandi admin awal: smksr (bisa diganti dari Panel Admin).
+ *
+ * MEMPERBARUI kode ini (URL tetap sama):
+ *   Terapkan → Kelola deployment → ikon pensil → Versi: "Versi baru" → Terapkan.
  */
 var SHEET = 'Jadwal';
 var HEAD = ['ID', 'Tanggal', 'Mulai', 'Selesai', 'Kelas', 'Mapel', 'Link', 'PIN', 'Batas', 'Diubah'];
+var LOG = 'Pelanggaran';
+var LOG_HEAD = ['Waktu Server', 'Tanggal', 'Jam', 'Sesi', 'Nama', 'Kelas', 'Mapel', 'ID Ujian', 'Kejadian', 'Pelanggaran Ke', 'Keterangan'];
 
 function sheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -660,6 +708,45 @@ function sheet_() {
     s.getRange('A:J').setNumberFormat('@');
   }
   return s;
+}
+
+function logSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var s = ss.getSheetByName(LOG);
+  if (!s) {
+    s = ss.insertSheet(LOG);
+    s.getRange(1, 1, 1, LOG_HEAD.length).setValues([LOG_HEAD]).setFontWeight('bold');
+    s.setFrozenRows(1);
+    s.getRange('A:K').setNumberFormat('@');
+  }
+  return s;
+}
+
+// Teks dari HP siswa: dipotong & dicegah jadi rumus
+function aman_(v) {
+  v = String(v == null ? '' : v).slice(0, 200);
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
+}
+
+function catat_(e) {
+  e = e || {};
+  if (!e.nama || !e.kejadian) return { ok: false, error: 'Data catatan tidak lengkap.' };
+  var tz = Session.getScriptTimeZone();
+  logSheet_().appendRow([Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss'),
+    aman_(e.tanggal), aman_(e.jam), aman_(e.sesi), aman_(e.nama), aman_(e.kelas), aman_(e.mapel),
+    aman_(e.ujian), aman_(e.kejadian), aman_(e.ke), aman_(e.ket)]);
+  return { ok: true };
+}
+
+function logs_(dari, sampai) {
+  var v = logSheet_().getDataRange().getDisplayValues().slice(1);
+  return v.filter(function (r) {
+    var t = String(r[1]);
+    return r[4] && (!dari || t >= dari) && (!sampai || t <= sampai);
+  }).slice(-20000).map(function (r) {
+    return { waktu: r[0], tanggal: r[1], jam: r[2], sesi: r[3], nama: r[4], kelas: r[5], mapel: r[6],
+             ujian: r[7], kejadian: r[8], ke: r[9], ket: r[10] };
+  });
 }
 
 function rows_() {
@@ -696,12 +783,15 @@ function doGet(e) {
 function doPost(e) {
   var b = {};
   try { b = JSON.parse(e.postData.contents); } catch (x) {}
+  // Catatan pelanggaran dikirim HP siswa (tanpa sandi)
+  if (b.action === 'log') return out_(catat_(b.e));
   if (String(b.pass || '') !== sandi_()) return out_({ ok: false, error: 'Sandi salah.' });
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     switch (b.action) {
-      case 'login': return out_({ ok: true });
+      case 'login': return out_({ ok: true, versi: 2, sheet: SpreadsheetApp.getActiveSpreadsheet().getUrl() });
+      case 'logs': return out_({ ok: true, rows: logs_(b.dari, b.sampai), sheet: SpreadsheetApp.getActiveSpreadsheet().getUrl() });
       case 'list': return out_({ ok: true, rows: rows_() });
       case 'save': return out_(save_(b.row || {}));
       case 'delete': return out_(hapus_(b.id));
@@ -927,8 +1017,8 @@ const PENGATURAN = {
     if (!nama) { $('studentErr').textContent = 'Nama wajib diisi.'; return; }
     $('studentErr').textContent = '';
     alarm.prime();
-    Object.assign(S, { nama, kelas, running: true, startedAt: Date.now(), violations: 0, log: [], locked: false, ended: false });
-    save();
+    Object.assign(S, { nama, kelas, running: true, startedAt: Date.now(), violations: 0, log: [], locked: false, ended: false, sesi: sesiBaru() });
+    save(); catat('MULAI', 'Ujian cepat (tanpa jadwal)');
     await enterFullscreen();
     beginExam();
   };
@@ -996,7 +1086,22 @@ const PENGATURAN = {
     if (S.violations > S.max) S.ended = true;
     save(); updateBar(); showLock();
     alarm.on();
+    catat('PELANGGARAN', reason + (S.ended ? ' → UJIAN DIHENTIKAN' : ' → terkunci'));
   }
+  // Kirim catatan ke Google Sheet sekolah. sendBeacon tetap terkirim walau siswa sedang keluar dari halaman.
+  function catat(kejadian, ket){
+    if (!PENGATURAN.API_URL || !S.nama) return;
+    const d = new Date();
+    const body = JSON.stringify({ action: 'log', e: {
+      sesi: S.sesi || '', tanggal: d.getFullYear() + '-' + fmt(d.getMonth()+1) + '-' + fmt(d.getDate()),
+      jam: fmt(d.getHours()) + ':' + fmt(d.getMinutes()) + ':' + fmt(d.getSeconds()),
+      nama: S.nama, kelas: S.kelas || '', mapel: S.mapel || 'Ujian cepat', ujian: S.examId || '',
+      kejadian, ke: S.violations || 0, ket: ket || '' } });
+    let ok = false;
+    try { ok = navigator.sendBeacon && navigator.sendBeacon(PENGATURAN.API_URL, new Blob([body], { type: 'text/plain' })); } catch(e){}
+    if (!ok) { try { fetch(PENGATURAN.API_URL, { method: 'POST', body, keepalive: true }).catch(() => {}); } catch(e){} }
+  }
+  const sesiBaru = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function showLock(){
     $('lockTitle').textContent = S.ended ? 'UJIAN DIHENTIKAN' : 'UJIAN TERKUNCI';
     $('lockMsg').innerHTML = S.ended
@@ -1014,6 +1119,7 @@ const PENGATURAN = {
       const p = $('unlockPin'); p.classList.remove('shake'); void p.offsetWidth; p.classList.add('shake');
       return;
     }
+    catat('DIBUKA PENGAWAS', S.ended ? 'Diizinkan lanjut setelah ujian dihentikan' : 'Kunci dibuka dengan PIN');
     S.locked = false; S.ended = false; save();
     alarm.off();
     $('lock').classList.remove('active');
@@ -1090,6 +1196,7 @@ const PENGATURAN = {
     if (!S.running) return;
     $('confirmModal').classList.remove('active'); $('timeModal').classList.remove('active');
     $('lock').classList.remove('active');
+    catat('SELESAI', `${note || 'Diakhiri siswa.'} Total ${S.violations} pelanggaran, durasi ${dur(Date.now() - S.startedAt)}`);
     armed = false; S.running = false; clearInterval(timer); alarm.stop();
     if (S.examId) { markDone(S.examId); returnTo = 'jadwal'; } else returnTo = 'student';
     $('doneName').innerHTML = `<b>${esc(S.nama)}</b>${S.kelas ? ' · ' + esc(S.kelas) : ''}`
@@ -1327,8 +1434,10 @@ const PENGATURAN = {
     if (r.jurusan && r.jurusan !== jurusanDari(k)) return false;   // kolom Jurusan (opsional)
     return r.kelas.some(t => tokenCocok(t, k));
   };
-  const isDone = id => getLS(KEY_DONE, []).includes(id);
-  function markDone(id){ const d = getLS(KEY_DONE, []); if (!d.includes(id)) { d.push(id); setLS(KEY_DONE, d.slice(-200)); } }
+  // Tanda "sudah dikerjakan" per siswa (nama + kelas), jadi aman untuk HP/komputer lab yang dipakai bergantian
+  const doneKey = (id, nama, kelas) => id + '@' + up(nama) + '@' + up(kelas);
+  const isDone = id => getLS(KEY_DONE, []).includes(doneKey(id, P.nama, P.kelas));
+  function markDone(id){ const k = doneKey(id, S.nama, S.kelas); const d = getLS(KEY_DONE, []); if (!d.includes(k)) { d.push(k); setLS(KEY_DONE, d.slice(-300)); } }
   function sisa(ms){
     const m = Math.ceil(ms / 60000);
     if (m < 60) return m + ' menit';
@@ -1407,8 +1516,8 @@ const PENGATURAN = {
     let url; try { url = normalizeUrl(r.link); } catch(e){ toast('Link ujian di jadwal tidak valid. Lapor ke pengawas.'); return; }
     S = { url, pinHash: r.pinHash, max: r.batas, examId: r.id, mapel: r.mapel, endAt: r.end.getTime(),
           nama: P.nama, kelas: P.kelas,
-          running: true, startedAt: Date.now(), violations: 0, log: [], locked: false, ended: false };
-    save();
+          running: true, startedAt: Date.now(), violations: 0, log: [], locked: false, ended: false, sesi: sesiBaru() };
+    save(); catat('MULAI', `${hhmm(r.start)}–${hhmm(r.end)}`);
     clearInterval(jTimer);
     await enterFullscreen();
     beginExam();
@@ -1420,7 +1529,7 @@ const PENGATURAN = {
   function bukaAdmin(){
     show('admin');
     const ada = !!PENGATURAN.API_URL;
-    $('aSetup').hidden = ada; $('aBox').hidden = !ada;
+    pilihTab('jadwal');
     if (!ada) {
       $('aStatus').textContent = '⚠️ Panel belum tersambung ke Google Sheet. Ikuti langkah di bawah (sekali saja), setelah itu jadwal bisa ditambah & diubah dari sini.';
       return;
@@ -1472,6 +1581,96 @@ const PENGATURAN = {
   }
   $('aPast').onchange = renderAdmin;
   $('tabCepat').onclick = () => show('setup');
+  function pilihTab(t){
+    $('tabJadwal').classList.toggle('active', t === 'jadwal'); $('tabRekap').classList.toggle('active', t === 'rekap');
+    $('aBox').hidden = t !== 'jadwal' || !PENGATURAN.API_URL; $('rBox').hidden = t !== 'rekap' || !PENGATURAN.API_URL;
+    $('aSetup').hidden = !!PENGATURAN.API_URL;
+    if (t === 'rekap' && PENGATURAN.API_URL) siapRekap();
+  }
+  $('tabJadwal').onclick = () => pilihTab('jadwal');
+  $('tabRekap').onclick = () => pilihTab('rekap');
+
+  // --- rekap pelanggaran ---
+  const REK = { rows: [], sesi: [] };
+  function siapRekap(){
+    if (!$('rDari').value) { const t = tglKey(new Date()); $('rDari').value = t; $('rSampai').value = t; }
+    const sk = $('rKelas');
+    if (sk.options.length <= 1) sk.innerHTML = '<option value="">Semua kelas</option>' + semuaKelas().map(k => `<option>${esc(k)}</option>`).join('');
+  }
+  $('rMuat').onclick = async () => {
+    $('rMuat').disabled = true; $('rMuat').textContent = 'Memuat…';
+    const r = await api('logs', { dari: $('rDari').value, sampai: $('rSampai').value });
+    $('rMuat').disabled = false; $('rMuat').textContent = 'Tampilkan Rekap';
+    if (!r.ok) {
+      $('rStats').innerHTML = ''; $('rExport').hidden = true;
+      $('rList').innerHTML = `<div class="demo">❌ ${esc(/tidak dikenal/i.test(r.error || '') ? 'Kode Apps Script belum diperbarui. Salin kode terbaru (tab Jadwal → panduan) lalu Terapkan → Kelola deployment → Versi baru.' : (r.error || 'Gagal memuat.'))}</div>`;
+      return;
+    }
+    REK.rows = r.rows || [];
+    if (r.sheet) { $('rSheet').href = r.sheet; $('rSheet').hidden = false; }
+    renderRekap();
+  };
+  $('rKelas').onchange = () => REK.rows.length && renderRekap();
+  $('rHanya').onchange = () => REK.rows.length && renderRekap();
+  function kelompokkan(rows){
+    const map = new Map();
+    rows.forEach(e => {
+      const key = e.sesi || [e.nama, e.kelas, e.ujian || e.mapel, e.tanggal].join('|');
+      if (!map.has(key)) map.set(key, { nama: e.nama, kelas: e.kelas, mapel: e.mapel, tanggal: e.tanggal, mulai: '', selesai: '', ev: [] });
+      map.get(key).ev.push(e);
+    });
+    return [...map.values()].map(g => {
+      g.ev.sort((a, b) => (a.tanggal + a.jam).localeCompare(b.tanggal + b.jam));
+      const pel = g.ev.filter(e => e.kejadian === 'PELANGGARAN');
+      const akhir = g.ev[g.ev.length - 1];
+      g.jumlah = pel.length;
+      g.pernahDihentikan = pel.some(e => /DIHENTIKAN/.test(e.ket));
+      g.mulai = (g.ev.find(e => e.kejadian === 'MULAI') || g.ev[0]).jam;
+      const sel = g.ev.find(e => e.kejadian === 'SELESAI');
+      g.selesai = sel ? sel.jam : '';
+      g.status = sel ? (/habis/i.test(sel.ket) ? 'Selesai (waktu habis)' : 'Selesai') + (g.pernahDihentikan ? ' – pernah dihentikan' : '')
+        : akhir.kejadian === 'PELANGGARAN' && /DIHENTIKAN/.test(akhir.ket) ? 'Dihentikan'
+        : akhir.kejadian === 'PELANGGARAN' ? 'Terkunci' : 'Belum selesai';
+      return g;
+    }).sort((a, b) => (a.kelas + a.nama).localeCompare(b.kelas + b.nama, 'id', { numeric: true }));
+  }
+  function renderRekap(){
+    const kls = $('rKelas').value;
+    let g = kelompokkan(REK.rows.filter(e => !kls || up(e.kelas) === up(kls)));
+    if ($('rHanya').checked) g = g.filter(x => x.jumlah > 0);
+    REK.sesi = g;
+    const tot = g.reduce((n, x) => n + x.jumlah, 0), stop = g.filter(x => x.pernahDihentikan).length;
+    $('rStats').innerHTML = `<div><b>${g.length}</b><small>Peserta</small></div><div><b style="color:var(--danger)">${tot}</b><small>Pelanggaran</small></div><div><b>${stop}</b><small>Pernah dihentikan</small></div>`;
+    $('rExport').hidden = !g.length;
+    if (!g.length) { $('rList').innerHTML = '<div class="empty" style="color:var(--ink2)">Tidak ada data pada tanggal & kelas ini.</div>'; return; }
+    $('rList').innerHTML = g.map(x => {
+      const lv = x.jumlah === 0 ? '' : x.jumlah <= 1 ? ' mid' : ' hi';
+      const st = /^Selesai/.test(x.status) ? 'done' : x.status === 'Dihentikan' ? 'stop' : 'run';
+      const det = x.ev.filter(e => e.kejadian !== 'MULAI').map(e => `<li><b>${esc(e.jam)}</b> ${esc(e.kejadian === 'PELANGGARAN' ? e.ket : e.kejadian.toLowerCase() + (e.ket ? ': ' + e.ket : ''))}</li>`).join('');
+      return `<div class="ritem"><div class="t"><span class="vcount${lv}">${x.jumlah}</span><b>${esc(x.nama)}<div class="sub2">${esc(x.kelas)} · ${esc(x.mapel)} · ${esc(x.tanggal)} ${esc(x.mulai)}</div><span class="badge ${st}" style="display:inline-block;margin-top:6px">${esc(x.status.toUpperCase())}</span></b></div>
+        ${det ? `<details><summary>Lihat rincian</summary><ol>${det}</ol></details>` : ''}</div>`;
+    }).join('');
+  }
+  // CSV pakai pemisah titik koma + BOM agar langsung rapi di Excel (pengaturan Indonesia) & Google Sheets
+  function unduhCSV(nama, header, data){
+    const sel = v => { v = String(v == null ? '' : v); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const csv = '﻿' + [header, ...data].map(r => r.map(sel).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = nama; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+  }
+  const namaFile = jenis => `e-ngawas-${jenis}-${$('rDari').value}_${$('rSampai').value}${$('rKelas').value ? '-' + $('rKelas').value.replace(/\s+/g, '') : ''}.csv`;
+  $('rExpRekap').onclick = () => unduhCSV(namaFile('rekap'),
+    ['No', 'Tanggal', 'Nama', 'Kelas', 'Mapel', 'Mulai', 'Selesai', 'Jumlah Pelanggaran', 'Status', 'Rincian Pelanggaran'],
+    REK.sesi.map((x, i) => [i + 1, x.tanggal, x.nama, x.kelas, x.mapel, x.mulai, x.selesai, x.jumlah, x.status,
+      x.ev.filter(e => e.kejadian === 'PELANGGARAN').map(e => e.jam + ' ' + e.ket).join(' | ')]));
+  $('rExpDetail').onclick = () => {
+    const kls = $('rKelas').value, nama = new Set(REK.sesi.map(x => x.nama + '|' + x.kelas));
+    unduhCSV(namaFile('detail'), ['Tanggal', 'Jam', 'Nama', 'Kelas', 'Mapel', 'Kejadian', 'Pelanggaran Ke', 'Keterangan'],
+      REK.rows.filter(e => (!kls || up(e.kelas) === up(kls)) && nama.has(e.nama + '|' + e.kelas))
+        .sort((a, b) => (a.tanggal + a.jam).localeCompare(b.tanggal + b.jam))
+        .map(e => [e.tanggal, e.jam, e.nama, e.kelas, e.mapel, e.kejadian, e.ke, e.ket]));
+  };
   $('aKeluar').onclick = () => { keluarAdmin(); show('home'); };
   function keluarAdmin(){ ADM.pass = ''; try { sessionStorage.removeItem('eNgawas.admin'); sessionStorage.removeItem('eNgawas.adminPass'); } catch(e){} }
   $('copyGas').onclick = async () => {
@@ -1584,6 +1783,7 @@ const PENGATURAN = {
     // Halaman dimuat ulang saat ujian → dihitung pelanggaran, lanjutkan dalam kondisi terkunci
     S.violations++; S.log.push({ t: new Date().toLocaleTimeString('id-ID'), r: 'Halaman dimuat ulang / ditutup' });
     S.locked = true; if (S.violations > S.max) S.ended = true; save();
+    catat('PELANGGARAN', 'Halaman dimuat ulang / ditutup' + (S.ended ? ' → UJIAN DIHENTIKAN' : ' → terkunci'));
     beginExam();
     // Setelah reload browser belum mengizinkan suara; sirene berbunyi pada sentuhan pertama (lihat pointerdown di atas).
     alarm.on();
