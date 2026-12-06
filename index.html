@@ -516,6 +516,7 @@
         <li><span class="dot">🚨</span><span>Setiap pelanggaran <b>mengunci ujian</b> dan <b>membunyikan alarm</b>. Hanya pengawas yang bisa membuka.</span></li>
         <li><span class="dot">⛔</span><span>Melebihi batas pelanggaran, ujian <b>dihentikan</b>.</span></li>
         <li><span class="dot">🔈</span><span>Jangan kecilkan volume HP selama ujian.</span></li>
+        <li><span class="dot">📱</span><span>Layar dijaga tetap menyala. <b>Jangan menekan tombol power</b>, karena layar mati dihitung pelanggaran.</span></li>
       </ul>
 
       <div class="err" id="studentErr"></div>
@@ -1033,8 +1034,21 @@ const PENGATURAN = {
   }
   const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
 
+  // Jaga layar HP tetap menyala selama ujian (Screen Wake Lock), supaya layar tidak mati sendiri
+  // lalu dianggap pelanggaran. Dilepas otomatis oleh browser saat halaman tersembunyi, jadi diminta ulang saat kembali.
+  let wakeLock = null;
+  async function jagaLayar(){
+    if (!S.running || wakeLock || document.visibilityState !== 'visible' || !('wakeLock' in navigator)) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch(e) { wakeLock = null; }
+  }
+  function lepasLayar(){ try { wakeLock && wakeLock.release(); } catch(e){} wakeLock = null; }
+
   function beginExam(){
     show('exam');
+    jagaLayar();
     $('barName').textContent = S.nama + (S.kelas ? ' · ' + S.kelas : '');
     $('barSub').textContent = S.mapel ? S.mapel.toUpperCase() : 'e-NGAWAS · SMKN 1 SUNGAI RUMBAI';
     $('frameLoad').style.display = '';
@@ -1124,6 +1138,7 @@ const PENGATURAN = {
     alarm.off();
     $('lock').classList.remove('active');
     await enterFullscreen();
+    jagaLayar();
     setTimeout(() => { captureBase(); armed = true; }, 1200);
   };
   $('unlockPin').addEventListener('keydown', e => { if (e.key === 'Enter') $('unlock').click(); });
@@ -1131,14 +1146,17 @@ const PENGATURAN = {
   /* ---------- deteksi ---------- */
   // Pindah tab / buka aplikasi lain / layar mati / tombol Home
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) violation('Meninggalkan halaman ujian (pindah tab / aplikasi lain)');
-    // iPhone/Safari mematikan suara saat di latar belakang → bunyikan lagi begitu siswa kembali
-    else if (S.running && S.locked) alarm.on();
+    if (document.hidden) violation('Meninggalkan halaman ujian (pindah aplikasi / tombol Home / layar dimatikan)');
+    else {
+      jagaLayar();
+      // iPhone/Safari mematikan suara saat di latar belakang → bunyikan lagi begitu siswa kembali
+      if (S.running && S.locked) alarm.on();
+    }
   });
   window.addEventListener('pageshow', () => { if (S.running && S.locked) alarm.on(); });
   window.addEventListener('focus', () => { if (S.running && S.locked) alarm.on(); });
   // Setiap sentuhan di layar terkunci = izin baru dari browser untuk membunyikan sirene
-  document.addEventListener('pointerdown', () => { if (S.running && S.locked) alarm.on(); }, true);
+  document.addEventListener('pointerdown', () => { if (S.running) jagaLayar(); if (S.running && S.locked) alarm.on(); }, true);
   document.addEventListener('touchstart', () => { if (S.running && S.locked) alarm.on(); }, { capture: true, passive: true });
   // Fokus jendela hilang (Alt+Tab, notifikasi, aplikasi melayang). Klik ke dalam iframe juga memicu blur → dikecualikan.
   window.addEventListener('blur', () => {
@@ -1197,7 +1215,7 @@ const PENGATURAN = {
     $('confirmModal').classList.remove('active'); $('timeModal').classList.remove('active');
     $('lock').classList.remove('active');
     catat('SELESAI', `${note || 'Diakhiri siswa.'} Total ${S.violations} pelanggaran, durasi ${dur(Date.now() - S.startedAt)}`);
-    armed = false; S.running = false; clearInterval(timer); alarm.stop();
+    armed = false; S.running = false; clearInterval(timer); alarm.stop(); lepasLayar();
     if (S.examId) { markDone(S.examId); returnTo = 'jadwal'; } else returnTo = 'student';
     $('doneName').innerHTML = `<b>${esc(S.nama)}</b>${S.kelas ? ' · ' + esc(S.kelas) : ''}`
       + (S.mapel ? `<br>${esc(S.mapel)}` : '') + `<br>${note ? esc(note) + ' ' : ''}Terima kasih, ujian telah diakhiri.`;
